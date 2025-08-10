@@ -31,6 +31,35 @@ const SendMessagesTab: React.FC<SendMessagesTabProps> = ({ data, updateData }) =
     }
   };
 
+  const testAutomation = async () => {
+    try {
+      console.log('Testing automation system...');
+      const result = await BackgroundService.testAutomation();
+      console.log('Automation test result:', result);
+      
+      if (result.success) {
+        alert(`✅ Automation test passed: ${result.message || 'System ready'}`);
+      } else {
+        alert(`❌ Automation test failed: ${result.error}`);
+      }
+    } catch (error) {
+      console.error('Automation test failed:', error);
+      alert(`❌ Test failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  };
+
+  const dumpElements = async () => {
+    try {
+      console.log('Dumping elements...');
+      const result = await BackgroundService.dumpElements();
+      console.log('Element dump result:', result);
+      alert(`✅ Element dump successful. Check console for details.`);
+    } catch (error) {
+      console.error('Element dump failed:', error);
+      alert(`❌ Element dump failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  };
+
   const loadSettings = async () => {
     try {
       const currentSettings = await SettingsService.getSettings();
@@ -132,6 +161,20 @@ const SendMessagesTab: React.FC<SendMessagesTabProps> = ({ data, updateData }) =
             className="refresh-btn"
           >
             Refresh Status
+          </button>
+          <button 
+            onClick={testAutomation}
+            className="test-btn"
+            style={{ marginLeft: '8px', padding: '4px 8px', fontSize: '12px', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+          >
+            Test Automation
+          </button>
+          <button
+            onClick={dumpElements}
+            className="test-btn"
+            style={{ marginLeft: '8px', padding: '4px 8px', fontSize: '12px', backgroundColor: '#eab308', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+          >
+            Dump Elements
           </button>
         </div>
       )}

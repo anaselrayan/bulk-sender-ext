@@ -38,6 +38,30 @@ export class BackgroundService {
     }
   }
 
+  static async testAutomation(): Promise<{ success: boolean; message?: string; error?: string }> {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'TEST_AUTOMATION'
+      });
+      return response;
+    } catch (error) {
+      console.error('Failed to test automation:', error);
+      return { success: false, error: 'Failed to test automation' };
+    }
+  }
+
+  static async dumpElements(): Promise<{ success: boolean; message?: string; error?: string }> {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'DUMP_ELEMENTS'
+      });
+      return response;
+    } catch (error) {
+      console.error('Failed to dump elements:', error);
+      return { success: false, error: 'Failed to dump elements' };
+    }
+  }
+
   static async pauseCampaign(campaignId: string): Promise<void> {
     try {
       await chrome.runtime.sendMessage({

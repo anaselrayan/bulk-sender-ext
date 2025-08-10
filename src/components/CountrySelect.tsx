@@ -8,6 +8,7 @@ interface Country {
 }
 
 const countries: Country[] = [
+  { code: '+20', name: 'Egypt', flag: 'EG' },
   { code: '+91', name: 'India', flag: '🇮🇳' },
   { code: '+1', name: 'United States', flag: '🇺🇸' },
   { code: '+44', name: 'United Kingdom', flag: '🇬🇧' },

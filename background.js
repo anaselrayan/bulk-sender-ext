@@ -4,33 +4,36 @@ let messageSettings = null;
 
 // Listen for messages from popup and content script
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  console.log('Background script received message:', request);
+  
   switch (request.type) {
     case 'START_BULK_SENDING':
-      handleBulkSending(request.payload);
-      sendResponse({ success: true });
-      break;
+      handleBulkSending(request.payload).then(sendResponse);
+      return true;
     case 'PAUSE_CAMPAIGN':
-      pauseCampaign(request.payload.campaignId);
-      sendResponse({ success: true });
-      break;
+      pauseCampaign(request.payload.campaignId).then(sendResponse);
+      return true;
     case 'RESUME_CAMPAIGN':
-      resumeCampaign(request.payload.campaignId);
-      sendResponse({ success: true });
-      break;
-    case 'GET_CAMPAIGN_STATUS':
-      sendResponse(getCampaignStatus(request.payload));
-      break;
+      resumeCampaign(request.payload.campaignId).then(sendResponse);
+      return true;
+    case 'STOP_CAMPAIGN':
+      stopCampaign(request.payload.campaignId).then(sendResponse);
+      return true;
     case 'CHECK_WHATSAPP_STATUS':
       checkWhatsAppStatus().then(sendResponse);
-      break;
+      return true;
+    case 'TEST_AUTOMATION':
+      testAutomation(request.payload).then(sendResponse);
+      return true;
+    case 'DUMP_ELEMENTS':
+      dumpElements().then(sendResponse);
+      return true;
     case 'WHATSAPP_STATUS_UPDATE':
-      // Handle status updates from content script
-      console.log('Received status update from content script:', request.payload);
+      console.log('Background script received status:', request.payload);
       break;
     default:
-      sendResponse({ success: false, error: 'Unknown message type' });
+      console.log('Unknown message type:', request.type);
   }
-  return true;
 });
 
 async function handleBulkSending(params) {
@@ -92,24 +95,31 @@ async function processCampaign(campaignId) {
     
     while (!success && retryCount < settings.maxRetries) {
       try {
+        console.log(`Attempting to send message to ${fullPhone} (attempt ${retryCount + 1}/${settings.maxRetries})`);
+        
         await sendMessage(fullPhone, message, campaign.attachedFile, settings);
         success = true;
         campaign.stats.sent++;
+        
+        console.log(`Message sent successfully to ${fullPhone}`);
         
         // Update storage stats
         await updateStorageStats({ sent: 1, pending: -1 });
         
       } catch (error) {
-        console.error(`Failed to send message (attempt ${retryCount + 1}):`, error);
+        console.error(`Failed to send message to ${fullPhone} (attempt ${retryCount + 1}):`, error);
         retryCount++;
         campaign.stats.retries++;
         
         if (retryCount >= settings.maxRetries) {
           campaign.stats.failed++;
           await updateStorageStats({ failed: 1, pending: -1 });
+          console.log(`Failed to send message to ${fullPhone} after ${settings.maxRetries} attempts`);
         } else {
-          // Wait before retry
-          await sleep(5000);
+          // Wait before retry with exponential backoff
+          const waitTime = Math.min(5000 * Math.pow(2, retryCount), 30000);
+          console.log(`Waiting ${waitTime}ms before retry...`);
+          await sleep(waitTime);
         }
       }
     }
@@ -137,79 +147,74 @@ async function sendMessage(phone, message, attachedFile, settings) {
 
   const tab = tabs[0];
   
-  // Inject script to send message
-  const result = await chrome.scripting.executeScript({
-    target: { tabId: tab.id },
-    func: injectSendMessage,
-    args: [phone, message, attachedFile, settings]
-  });
+  try {
+    // First, inject the automation script if it's not already there
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ['test-automation.js']
+    });
+    
+    console.log('✅ Automation script injected successfully');
+    
+    // Wait a moment for the script to load and initialize
+    await sleep(2000);
+    
+    // Now execute the automation and wait for it to complete
+    const result = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: executeAutomation,
+      args: [phone, message, attachedFile, settings]
+    });
 
-  if (result[0].result && result[0].result.error) {
-    throw new Error(result[0].result.error);
+    console.log('🔍 Automation execution result:', result);
+
+    if (result[0].result && result[0].result.error) {
+      throw new Error(result[0].result.error);
+    }
+    
+    if (!result[0].result || !result[0].result.success) {
+      throw new Error('Automation did not complete successfully');
+    }
+    
+    console.log('✅ Message automation completed successfully');
+    
+  } catch (error) {
+    console.error('❌ Failed to send message:', error);
+    throw error;
   }
 }
 
 // This function runs in the context of the WhatsApp Web page
-function injectSendMessage(phone, message, attachedFileBase64) {
-  return new Promise((resolve, reject) => {
-    // Create script element to inject into page
-    const script = document.createElement('script');
-    script.textContent = `
-      (async function() {
-        try {
-          // Open chat with the phone number
-          const url = 'https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(message)}';
-          window.location.href = url;
-          
-          // Wait for page to load and send button to appear
-          await new Promise(resolve => {
-            const checkSendButton = () => {
-              const sendButton = document.querySelector('[data-testid="send"]');
-              if (sendButton && !sendButton.disabled) {
-                resolve();
-              } else {
-                setTimeout(checkSendButton, 1000);
-              }
-            };
-            checkSendButton();
-          });
-          
-          // Click send button
-          const sendButton = document.querySelector('[data-testid="send"]');
-          if (sendButton) {
-            sendButton.click();
-            window.postMessage({ type: 'MESSAGE_SENT', success: true }, '*');
-          } else {
-            throw new Error('Send button not found');
-          }
-        } catch (error) {
-          window.postMessage({ type: 'MESSAGE_SENT', success: false, error: error.message }, '*');
-        }
-      })();
-    `;
-    
-    document.head.appendChild(script);
-    document.head.removeChild(script);
-    
-    // Listen for response
-    const messageListener = (event) => {
-      if (event.data.type === 'MESSAGE_SENT') {
-        window.removeEventListener('message', messageListener);
-        if (event.data.success) {
-          resolve();
-        } else {
-          reject(new Error(event.data.error));
-        }
+function executeAutomation(phone, message, attachedFileBase64, settings) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      console.log('🚀 Starting automation execution...');
+      console.log('📱 Phone:', phone);
+      console.log('💬 Message:', message);
+      
+      // Check if automation script is loaded
+      if (!window.whatsappAutomation) {
+        console.error('❌ Automation script not loaded');
+        reject(new Error('Automation script not loaded. Please refresh the page and try again.'));
+        return;
       }
-    };
-    
-    window.addEventListener('message', messageListener);
-    
-    // Timeout after 30 seconds
-    setTimeout(() => {
-      window.removeEventListener('message', messageListener);
-      reject(new Error('Message sending timeout'));
-    }, 30000);
+      
+      console.log('✅ Automation script found, starting automation...');
+      
+      // Start the automation directly
+      try {
+        const result = await window.whatsappAutomation.automateMessage(phone, message, settings);
+        console.log('✅ Automation completed with result:', result);
+        resolve(result);
+      } catch (automationError) {
+        console.error('❌ Automation execution failed:', automationError);
+        reject(automationError);
+      }
+        
+    } catch (error) {
+      console.error('❌ Error setting up automation:', error);
+      reject(error);
+    }
   });
 }
 
@@ -334,6 +339,105 @@ async function checkWhatsAppStatus() {
   } catch (error) {
     console.error('Error checking WhatsApp status:', error);
     return { isActive: false, isLoggedIn: false };
+  }
+}
+
+async function testAutomation(params) {
+  try {
+    console.log('🧪 Testing automation system...');
+    
+    const tabs = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
+    if (tabs.length === 0) {
+      return { success: false, error: 'WhatsApp Web not found' };
+    }
+
+    const tab = tabs[0];
+    
+    // First inject the automation script
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: ['test-automation.js']
+    });
+    
+    console.log('✅ Script injected, waiting for initialization...');
+    await sleep(2000);
+    
+    // Test basic functionality
+    const testResult = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        console.log('🧪 Running automation test...');
+        
+        if (!window.whatsappAutomation) {
+          return { success: false, error: 'Automation script not loaded' };
+        }
+        
+        if (!window.simpleTest) {
+          return { success: false, error: 'Test functions not available' };
+        }
+        
+        // Run the simple test
+        return window.simpleTest();
+      }
+    });
+    
+    console.log('🧪 Test result:', testResult);
+    return testResult[0].result;
+    
+  } catch (error) {
+    console.error('❌ Automation test failed:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+async function dumpElements() {
+  try {
+    const tabs = await chrome.tabs.query({ url: "https://web.whatsapp.com/*" });
+    if (tabs.length === 0) {
+      return { success: false, error: 'WhatsApp Web not found' };
+    }
+
+    const tab = tabs[0];
+    const result = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const elements = [];
+        const traverse = (node) => {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            elements.push({
+              tagName: node.tagName,
+              id: node.id,
+              className: node.className,
+              textContent: node.textContent,
+              innerHTML: node.innerHTML,
+              attributes: Array.from(node.attributes).map(attr => ({
+                name: attr.name,
+                value: attr.value
+              })),
+              children: Array.from(node.children).map(child => ({
+                tagName: child.tagName,
+                id: child.id,
+                className: child.className,
+                textContent: child.textContent,
+                innerHTML: child.innerHTML,
+                attributes: Array.from(child.attributes).map(attr => ({
+                  name: attr.name,
+                  value: attr.value
+                }))
+              }))
+            });
+          }
+          Array.from(node.children).forEach(traverse);
+        };
+        traverse(document.body);
+        return elements;
+      }
+    });
+
+    return result[0].result;
+  } catch (error) {
+    console.error('❌ Failed to dump elements:', error);
+    return { success: false, error: error.message };
   }
 }
 
