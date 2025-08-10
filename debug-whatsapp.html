@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp Web Debug Tool</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background: #f5f5f5;
+        }
+        .debug-section {
+            background: white;
+            padding: 20px;
+            margin: 20px 0;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .status {
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .status.success { background: #d4edda; color: #155724; }
+        .status.warning { background: #fff3cd; color: #856404; }
+        .status.error { background: #f8d7da; color: #721c24; }
+        .element-list {
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+    </style>
+</head>
+<body>
+    <h1>WhatsApp Web Debug Tool</h1>
+    
+    <div class="debug-section">
+        <h2>Status Check</h2>
+        <button onclick="checkStatus()">Check WhatsApp Status</button>
+        <button onclick="refreshPage()">Refresh Page</button>
+        <div id="statusResult"></div>
+    </div>
+    
+    <div class="debug-section">
+        <h2>Element Detection</h2>
+        <button onclick="detectElements()">Detect Elements</button>
+        <div id="elementResult"></div>
+    </div>
+    
+    <div class="debug-section">
+        <h2>Page Information</h2>
+        <div id="pageInfo"></div>
+    </div>
+
+    <script>
+        function checkStatus() {
+            const resultDiv = document.getElementById('statusResult');
+            resultDiv.innerHTML = '<div class="status warning">Checking...</div>';
+            
+            // Multiple detection methods
+            const isLoggedIn = (() => {
+                // Method 1: Check for chat list
+                const chatList = document.querySelector('[data-testid="chat-list"]');
+                if (chatList) return { method: 'chat-list', found: true, element: chatList };
+                
+                // Method 2: Check for conversation header
+                const conversationHeader = document.querySelector('[data-testid="conversation-header"]');
+                if (conversationHeader) return { method: 'conversation-header', found: true, element: conversationHeader };
+                
+                // Method 3: Check for message input
+                const messageInput = document.querySelector('[data-testid="conversation-compose-box-input"]');
+                if (messageInput) return { method: 'message-input', found: true, element: messageInput };
+                
+                // Method 4: Check for QR code (not logged in)
+                const qrCode = document.querySelector('[data-testid="qr-code"]');
+                if (qrCode) return { method: 'qr-code', found: false, element: qrCode };
+                
+                // Method 5: Check for scan code text
+                const scanText = document.querySelector('text[text-anchor="middle"]');
+                if (scanText && scanText.textContent.includes('scan this code')) {
+                    return { method: 'scan-text', found: false, element: scanText };
+                }
+                
+                // Method 6: Check for any chat elements
+                const chatElements = document.querySelectorAll('[data-testid*="chat"], [data-testid*="conversation"], [data-testid*="message"]');
+                if (chatElements.length > 0) {
+                    return { method: 'chat-elements', found: true, count: chatElements.length, element: chatElements[0] };
+                }
+                
+                // Method 7: Check for main app container
+                const mainApp = document.querySelector('#app');
+                if (mainApp && mainApp.children.length > 1) {
+                    return { method: 'main-app', found: true, children: mainApp.children.length, element: mainApp };
+                }
+                
+                return { method: 'none', found: false };
+            })();
+            
+            const statusClass = isLoggedIn.found ? 'success' : 'error';
+            const statusText = isLoggedIn.found ? 'LOGGED IN' : 'NOT LOGGED IN';
+            
+            resultDiv.innerHTML = `
+                <div class="status ${statusClass}">
+                    <strong>Status: ${statusText}</strong><br>
+                    Method: ${isLoggedIn.method}<br>
+                    ${isLoggedIn.count ? `Count: ${isLoggedIn.count}` : ''}
+                    ${isLoggedIn.children ? `Children: ${isLoggedIn.children}` : ''}
+                </div>
+            `;
+        }
+        
+        function detectElements() {
+            const resultDiv = document.getElementById('elementResult');
+            resultDiv.innerHTML = '<div class="status warning">Detecting...</div>';
+            
+            const elements = {
+                'chat-list': document.querySelector('[data-testid="chat-list"]'),
+                'conversation-header': document.querySelector('[data-testid="conversation-header"]'),
+                'message-input': document.querySelector('[data-testid="conversation-compose-box-input"]'),
+                'qr-code': document.querySelector('[data-testid="qr-code"]'),
+                'send-button': document.querySelector('[data-testid="send"]'),
+                'main-app': document.querySelector('#app'),
+                'body-children': document.body.children.length
+            };
+            
+            let html = '<div class="element-list">';
+            for (const [name, element] of Object.entries(elements)) {
+                const found = element ? '✅ FOUND' : '❌ NOT FOUND';
+                const details = element ? 
+                    ` (${element.tagName}, ${element.className || 'no-class'})` : '';
+                html += `${name}: ${found}${details}<br>`;
+            }
+            html += '</div>';
+            
+            resultDiv.innerHTML = html;
+        }
+        
+        function refreshPage() {
+            location.reload();
+        }
+        
+        // Auto-check on page load
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                checkStatus();
+                detectElements();
+            }, 2000);
+        });
+        
+        // Show page info
+        document.getElementById('pageInfo').innerHTML = `
+            <div class="element-list">
+                <strong>Current URL:</strong> ${window.location.href}<br>
+                <strong>Page Title:</strong> ${document.title}<br>
+                <strong>Ready State:</strong> ${document.readyState}<br>
+                <strong>Body Children:</strong> ${document.body.children.length}<br>
+                <strong>All Elements with data-testid:</strong> ${document.querySelectorAll('[data-testid]').length}
+            </div>
+        `;
+    </script>
+</body>
+</html>
